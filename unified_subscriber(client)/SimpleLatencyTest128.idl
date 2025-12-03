@@ -1,0 +1,13 @@
+// SimpleLatencyTest128.idl - 128-byte payload latency test
+// Auto-generated for optimal performance testing
+
+struct LatencyData128 {
+    // Sequence number for echo message identification
+    unsigned long seqnum;
+    
+    // Bounce time added by subscriber (nanoseconds)
+    unsigned long bounce;
+    
+    // Fixed-size payload data (128 bytes)
+    octet payload[128];
+};
