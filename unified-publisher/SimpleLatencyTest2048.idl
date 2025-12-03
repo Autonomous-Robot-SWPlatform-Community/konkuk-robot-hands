@@ -1,0 +1,13 @@
+// SimpleLatencyTest2048.idl - 2048-byte payload latency test
+// Auto-generated for optimal performance testing
+
+struct LatencyData2048 {
+    // Sequence number for echo message identification
+    unsigned long seqnum;
+    
+    // Bounce time added by subscriber (nanoseconds)
+    unsigned long bounce;
+    
+    // Fixed-size payload data (2048 bytes)
+    octet payload[2048];
+};
