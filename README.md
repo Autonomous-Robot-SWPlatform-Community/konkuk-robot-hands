@@ -51,9 +51,10 @@ The unified source code structure using compile-time macros enhances maintainabi
 ---
 ## Build
 
-  ### Publisher
 
   ```bash
+  Publisher
+
   cd unified-publisher
   fastddsgen SimpleLatencyTest64.idl   # Generate C++ code from IDL
   mkdir build && cd build
