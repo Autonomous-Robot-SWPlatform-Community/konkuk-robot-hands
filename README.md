@@ -39,75 +39,88 @@ The unified source code structure using compile-time macros enhances maintainabi
 
 ## Project Structure
 
+```
 ├── unified-publisher/
-│   ├── LatencyPublisher.cpp    # Fast-DDS Publisher (macro-based unified code)
+│   ├── LatencyPublisher.cpp      # Fast-DDS Publisher (macro-based unified code)
 │   ├── CMakeLists.txt
-│   └── SimpleLatencyTest*.idl  # IDL definitions for each payload (16B8192B)
+│   └── SimpleLatencyTest*.idl    # IDL definitions for each payload (16B–8192B)
 └── unified-subscriber/
-    ├── LatencySubscriber.c     # Micro-XRCE-DDS Client (macro-based unified code)
+    ├── LatencySubscriber.c       # Micro-XRCE-DDS Client (macro-based unified code)
     ├── CMakeLists.txt
-    └── SimpleLatencyTest*.idl  # IDL definitions for each payload (16B8192B)
+    └── SimpleLatencyTest*.idl    # IDL definitions for each payload (16B–8192B)
+```
 
 ---
+
 ## Build
 
+### Publisher
 
-  ```bash
-  Publisher
+```bash
+cd unified-publisher
+fastddsgen SimpleLatencyTest64.idl   # Generate C++ code from IDL
+mkdir build && cd build
+cmake -DPAYLOAD_SIZE=64 ..
+make
+```
 
-  cd unified-publisher
-  fastddsgen SimpleLatencyTest64.idl   # Generate C++ code from IDL
-  mkdir build && cd build
-  cmake -DPAYLOAD_SIZE=64 ..
-  make
+### Subscriber
 
-  Subscriber
+```bash
+cd unified-subscriber
+fastddsgen -typeros2 SimpleLatencyTest64.idl   # Generate C code from IDL
+mkdir build && cd build
+cmake -DPAYLOAD_SIZE=64 ..   # Specify payload size (or omit to build all sizes)
+make
+```
 
-  cd unified-subscriber
-  fastddsgen -typeros2 SimpleLatencyTest64.idl   # Generate C code from IDL
-  mkdir build && cd build
-  cmake -DPAYLOAD_SIZE=64 ..    # Specify payload size (or omit to build all sizes)
-  make
+**Generated executables**
+- Single size: `LatencySubscriber64`
+- All sizes (default): `LatencySubscriber16`, `LatencySubscriber32`, …, `LatencySubscriber8192`
 
-  Generated executables:
-  - Single size: LatencySubscriber64
-  - All sizes (default): LatencySubscriber16, LatencySubscriber32, ... LatencySubscriber8192
+---
 
-  Usage
+## Usage
 
-  1. Start XRCE Agent (Node1)
+1. **Start XRCE Agent (Node 1)**  
+   ```bash
+   MicroXRCEAgent udp4 -p <port_num>
+   ```
 
-  MicroXRCEAgent udp4 -p <port_num>
+2. **Run Subscriber (Node 2)**  
+   ```bash
+   ./LatencySubscriber64 <agent_ip> <port_num> [topic_seed]
+   # Example:
+   ./LatencySubscriber64 192.168.1.9 2018 80
+   ```
 
-  2. Run Subscriber (Node2)
+3. **Run Publisher (Node 1)**  
+   ```bash
+   ./LatencyPublisher64 <samples> <subscribers> <csv_path>
+   # Example:
+   ./LatencyPublisher64 10000 1 result.csv
+   ```
 
-  ./LatencySubscriber64 <agent_ip> <port_num> [topic_seed]
-  # Example: ./LatencySubscriber64 192.168.1.9 2018 80
+---
 
-  3. Run Publisher (Node1)
+## Output
 
-  ./LatencyPublisher64 <samples> <subscribers> <csv_path>
-  # Example: ./LatencyPublisher64 10000 1 result.csv
+- **Terminal:** Real-time statistics (Mean, Median, Min, Max)  
+- **CSV file:** `sequence_number, payload_size, latency_microseconds`
 
-  Output
+---
 
-  - Terminal: Real-time statistics (Mean, Median, Min, Max)
-  - CSV file: sequence_number, payload_size, latency_microseconds
+## Supported Payload Sizes
 
-  Supported Payload Sizes
-
-  | Size       | IDL File                  |
-  |------------|---------------------------|
-  | 16 bytes   | SimpleLatencyTest16.idl   |
-  | 32 bytes   | SimpleLatencyTest32.idl   |
-  | 64 bytes   | SimpleLatencyTest64.idl   |
-  | 128 bytes  | SimpleLatencyTest128.idl  |
-  | 256 bytes  | SimpleLatencyTest256.idl  |
-  | 512 bytes  | SimpleLatencyTest512.idl  |
-  | 1024 bytes | SimpleLatencyTest1024.idl |
-  | 2048 bytes | SimpleLatencyTest2048.idl |
-  | 4096 bytes | SimpleLatencyTest4096.idl |
-  | 8192 bytes | SimpleLatencyTest8192.idl |
-
-
-  ---
+| Size       | IDL File                  |
+|------------|---------------------------|
+| 16 bytes   | SimpleLatencyTest16.idl   |
+| 32 bytes   | SimpleLatencyTest32.idl   |
+| 64 bytes   | SimpleLatencyTest64.idl   |
+| 128 bytes  | SimpleLatencyTest128.idl  |
+| 256 bytes  | SimpleLatencyTest256.idl  |
+| 512 bytes  | SimpleLatencyTest512.idl  |
+| 1024 bytes | SimpleLatencyTest1024.idl |
+| 2048 bytes | SimpleLatencyTest2048.idl |
+| 4096 bytes | SimpleLatencyTest4096.idl |
+| 8192 bytes | SimpleLatencyTest8192.idl |
