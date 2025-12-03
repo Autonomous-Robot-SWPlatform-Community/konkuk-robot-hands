@@ -1,28 +1,28 @@
 # Konkuk-FastDDS-XrceDDS-Benchmark
-Latency benchmark tool for measuring DDS-XRCE communication between Fast-DDS Publisher and Micro-XRCE-DDS Client
+
+Latency benchmark tool for measuring DDS-XRCE communication between **Fast-DDS Publisher** and **Micro-XRCE-DDS Client**.
+
 ---
-# Konkuk-FastDDS-XrceDDS-Benchmark
-
-Latency benchmark tool for measuring DDS-XRCE communication between Fast-DDS Publisher and Micro-XRCE-DDS Client
-
 ## Overview
 
-DDS (Data Distribution Service) and XRCE-DDS protocol-based distributed systems exhibit varying
-communication performance depending on payload sizes and client counts. Accurate latency
-measurement in real environments is essential for system optimization. This tool precisely
-measures bidirectional communication latency between Fast-DDS Publisher and Micro-XRCE-DDS Client
-at microsecond resolution, supporting 10 payload sizes (16B~8192B) and multi-client environments
-(1~1024 clients). The unified source code structure using compile-time macros enhances
-maintainability, with CSV result collection for post-analysis.
+DDS (Data Distribution Service) and XRCE-DDS protocol-based distributed systems exhibit varying communication performance depending on payload sizes and client counts.  
+Accurate latency measurement in real environments is essential for system optimization.
+
+This tool precisely measures bidirectional communication latency between Fast-DDS Publisher and Micro-XRCE-DDS Client at microsecond resolution, supporting **10 payload sizes (16B–8192B)** and **multi-client environments (1–1024 clients)**.  
+The unified source code structure using compile-time macros enhances maintainability and enables efficient automation of large-scale tests, with CSV result collection for post-analysis.
+
 ---
 ## Key Features
 
-- **Round-Trip Latency Measurement**: Publisher sends data and receives echo from
-Subscriber, calculating one-way latency via RTT/2 (microsecond precision)
-- **Multi-Payload Support**: Single unified source code supports 10 payload sizes (16B~8192B)
-via compile-time macros
-- **Statistics and CSV Export**: Real-time statistics (Mean, Median, Min, Max) and raw data CSV
-output
+- **Round-Trip Latency Measurement**  
+  Publisher sends data and receives echo from Subscriber, calculating one-way latency via RTT/2 (microsecond precision)
+
+- **Multi-Payload Support**  
+  Single unified source code supports 10 payload sizes (16B–8192B) via compile-time macros
+
+- **Statistics and CSV Export**  
+  Real-time statistics (Mean, Median, Min, Max) and raw data CSV output
+
 ---
 ## Requirements
 
@@ -30,7 +30,10 @@ output
 - Micro-XRCE-DDS Client / Agent
 - fastddsgen code generator
 - CMake 3.5+
+- gcc/g++ or cross-compilation toolchain (for ARM64, e.g., Jetson)
+
 ---
+
 ## Project Structure
 
 ├── unified-publisher/
@@ -42,6 +45,7 @@ output
     ├── CMakeLists.txt
     └── SimpleLatencyTest*.idl  # IDL definitions for each payload (16B8192B)
 
+---
 ## Build
 
   ### Publisher
