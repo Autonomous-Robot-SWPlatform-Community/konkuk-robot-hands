@@ -1,0 +1,13 @@
+// SimpleLatencyTest4096.idl - 4096-byte payload latency test
+// Auto-generated for optimal performance testing
+
+struct LatencyData4096 {
+    // Sequence number for echo message identification
+    unsigned long seqnum;
+    
+    // Bounce time added by subscriber (nanoseconds)
+    unsigned long bounce;
+    
+    // Fixed-size payload data (4096 bytes)
+    octet payload[4096];
+};
