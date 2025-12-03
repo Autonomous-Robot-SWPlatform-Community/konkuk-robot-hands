@@ -3,6 +3,7 @@
 Latency benchmark tool for measuring DDS-XRCE communication between **Fast-DDS Publisher** and **Micro-XRCE-DDS Client**.
 
 ---
+
 ## Overview
 
 DDS (Data Distribution Service) and XRCE-DDS protocol-based distributed systems exhibit varying communication performance depending on payload sizes and client counts.  
@@ -12,6 +13,7 @@ This tool precisely measures bidirectional communication latency between Fast-DD
 The unified source code structure using compile-time macros enhances maintainability and enables efficient automation of large-scale tests, with CSV result collection for post-analysis.
 
 ---
+
 ## Key Features
 
 - **Round-Trip Latency Measurement**  
@@ -24,6 +26,7 @@ The unified source code structure using compile-time macros enhances maintainabi
   Real-time statistics (Mean, Median, Min, Max) and raw data CSV output
 
 ---
+
 ## Requirements
 
 - Fast-DDS library (fastrtps 2.12+, fastcdr)
