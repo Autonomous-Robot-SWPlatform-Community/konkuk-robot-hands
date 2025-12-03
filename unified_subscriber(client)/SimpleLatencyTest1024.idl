@@ -1,0 +1,13 @@
+// SimpleLatencyTest1024.idl - 1024-byte payload latency test
+// Auto-generated for optimal performance testing
+
+struct LatencyData1024 {
+    // Sequence number for echo message identification
+    unsigned long seqnum;
+    
+    // Bounce time added by subscriber (nanoseconds)
+    unsigned long bounce;
+    
+    // Fixed-size payload data (1024 bytes)
+    octet payload[1024];
+};
