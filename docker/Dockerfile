@@ -17,3 +17,7 @@ RUN rosdep init || true
 WORKDIR /ws
 CMD ["/bin/bash"]
 
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ros-jazzy-osrf-testing-tools-cpp \
+    ros-jazzy-test-msgs \
+    && rm -rf /var/lib/apt/lists/*
