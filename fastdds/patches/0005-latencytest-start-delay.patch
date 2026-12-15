@@ -1,0 +1,20 @@
+LatencyTest: LT_START_DELAY_MS=<ms> waits after discovery and the BEGIN commands before the first sample.
+
+diff --git a/test/performance/latency/LatencyTestPublisher.cpp b/test/performance/latency/LatencyTestPublisher.cpp
+index 3b4a1ac..67aff16 100644
+--- a/test/performance/latency/LatencyTestPublisher.cpp
++++ b/test/performance/latency/LatencyTestPublisher.cpp
+@@ -835,6 +835,13 @@ bool LatencyTestPublisher::test(
+             return command_msg_count_ >= subscribers_;
+         });
+ 
++    // Experiment hook: LT_START_DELAY_MS=<ms> waits after discovery and the BEGIN commands, before
++    // the first sample, to separate start-up effects from steady state.
++    if (const char* delay = std::getenv("LT_START_DELAY_MS"))
++    {
++        std::this_thread::sleep_for(std::chrono::milliseconds(std::atol(delay)));
++    }
++
+     // The first measurement it's usually not representative, so we take one more and then drop the first one.
+     for (unsigned int count = 1; count <= samples_ + 1; ++count)
+     {
