@@ -1,18 +1,31 @@
 #!/usr/bin/env python3
-"""eBPF-triggered runtime heartbeat control for LatencyTest runs built with the control hook (fastdds/patches).
+"""eBPF-triggered runtime tuning for LatencyTest runs built with the control hook (fastdds/patches/0003).
 Runs on the publisher host; --peer (or env PEER) is the ssh alias of the subscriber host.
 
-hb_trigger.bt runs on both hosts (the peer through ssh, the agent directory at the same path there; bpftrace
-through sudo -n). The agent starts at HIGH and writes LOW to results/hbctl/period next to the agent (the
-LT_HB_CTL file of the LatencyTest processes) on both hosts at the first loss event. By default it stays at LOW;
---quiet <s> returns to HIGH after that many seconds without events. LatencyTest's
-HeartbeatControl picks the file up within 2 ms. On stop the file is reset to HIGH for the next run.
---reasons lists the kfree_skb drop reasons that count as loss (default 96, FRAG_TOO_FAR); other
-events are logged as IGN and ignored.
-usage: hb_agent.py <log file> --peer <host> [--low 100] [--high 3000] [--quiet <s>] [--reasons 96,6] [--max 1800]
+hb_trigger.bt runs on both hosts (the peer through ssh, ebpf/ at the same path
+there; bpftrace through sudo -n) and reports drops by reason.
+The agent keeps one control line per host in results/hbctl/period next to the agent (the LT_HB_CTL file of the
+LatencyTest processes; HeartbeatControl.hpp format:
+`hb=<ms> nrd=<us>`) and changes it by the reason of the first loss event:
+  IP packet loss  (96, FRAG_TOO_FAR)   -> --on-ip actions (default hb,nrd)
+  UDP packet loss (6, SOCKET_RCVBUFF)  -> --on-udp actions (default none)
+Actions:
+  hb      heartbeat period HIGH -> LOW on both hosts (a loss on either host is repaired by the
+          other host's writers)
+  nrd     nackResponseDelay -> --nrd-low (us) on both hosts
+The start line carries hb=HIGH only; nrd appears once changed (or from the start with --nrd-start), so until
+then the profile value stays.
+By default the low values are kept; --quiet <s> returns hb (and nrd, if --nrd-start is given) to
+the start values after that many seconds without events. HeartbeatControl
+picks a change up within 2 ms. On stop the files are reset to the start line for the next run.
+--reasons lists the reasons that count as loss (default 96); other events are logged as IGN.
+usage: hb_agent.py <log file> [--low 100] [--high 3000] [--quiet <s>] [--reasons 96,6] [--max 1800]
+                   [--on-ip hb,nrd] [--on-udp hb,nrd] [--nrd-low 100] [--nrd-start <us>]
+                   --peer <host>
 Log lines (local CLOCK_MONOTONIC ns; remote events carry the peer's clock too):
   EV <local_ns> <host> <host_ns> <reason>    first event of a burst (events < 1 ms apart are one burst)
-  SET <local_ns> <period_ms> <cause>
+  SET <local_ns> <period_ms> <cause>         every change of the heartbeat period (as before)
+  CTL <local_ns> <host> <cause> <control line>   every line written
 Stop with SIGTERM or SIGINT.
 """
 import argparse
@@ -26,7 +39,7 @@ import time
 
 DIR = os.path.dirname(os.path.abspath(__file__))
 CTL = DIR + '/results/hbctl/period'
-BT = ['sudo', '-n', '/usr/bin/bpftrace', '-B', 'line', DIR + '/hb_trigger.bt']
+REASON_KIND = {'96': 'ip', '6': 'udp'}
 
 
 def reader(name, proc, q):
@@ -34,6 +47,14 @@ def reader(name, proc, q):
         f = line.split()
         if f and f[0] in ('E', 'READY'):
             q.put((name, time.monotonic_ns(), f))
+
+
+def actions(text):
+    acts = set(a for a in text.split(',') if a)
+    bad = acts - {'hb', 'nrd'}
+    if bad:
+        raise argparse.ArgumentTypeError(f'unknown action(s): {",".join(sorted(bad))}')
+    return acts
 
 
 def main():
@@ -44,49 +65,81 @@ def main():
     ap.add_argument('--quiet', type=float, default=None)
     ap.add_argument('--reasons', default='96')
     ap.add_argument('--max', type=int, default=1800)
+    ap.add_argument('--on-ip', type=actions, default={'hb', 'nrd'})
+    ap.add_argument('--on-udp', type=actions, default=set())
+    ap.add_argument('--nrd-start', type=int, default=None)
+    ap.add_argument('--nrd-low', type=int, default=100)
     ap.add_argument('--peer', default=os.environ.get('PEER'), required='PEER' not in os.environ)
     a = ap.parse_args()
     hosts = (socket.gethostname(), a.peer)
     allowed = set(a.reasons.split(','))
+    on = {'ip': a.on_ip, 'udp': a.on_udp}
     log = open(a.log, 'a', buffering=1)
     q = queue.Queue()
-    bt = BT + [str(a.max)]
+    bt = ['sudo', '-n', '/usr/bin/bpftrace', '-B', 'line', f'{DIR}/hb_trigger.bt', str(a.max)]
     local = subprocess.Popen(bt, stdout=subprocess.PIPE, text=True)
     remote = subprocess.Popen(['ssh', '-o', 'BatchMode=yes', a.peer, ' '.join(bt)],
                               stdout=subprocess.PIPE, text=True)
     # Persistent writer on the peer, so a change costs one line on an open ssh session.
     writer = subprocess.Popen(['ssh', '-o', 'BatchMode=yes', a.peer,
-                               f'while read v; do echo $v > {CTL}; done'],
+                               f'while read v; do echo "$v" > {CTL}.tmp && mv {CTL}.tmp {CTL}; done'],
                               stdin=subprocess.PIPE, text=True)
     for name, p in ((hosts[0], local), (hosts[1], remote)):
         threading.Thread(target=reader, args=(name, p, q), daemon=True).start()
 
-    def setp(ms, cause):
-        with open(CTL + '.tmp', 'w') as f:
-            f.write(f'{ms}\n')
-        os.replace(CTL + '.tmp', CTL)
-        writer.stdin.write(f'{ms}\n')
-        writer.stdin.flush()
-        log.write(f'SET {time.monotonic_ns()} {ms} {cause}\n')
+    start = {'hb': a.high, 'nrd': a.nrd_start}
+    state = {h: dict(start) for h in hosts}
+
+    def line(s):
+        out = [f'hb={s["hb"]}'] + ([f'nrd={s["nrd"]}'] if s['nrd'] is not None else [])
+        return ' '.join(out)
+
+    def write(host, cause):
+        text = line(state[host])
+        if host == hosts[0]:
+            with open(CTL + '.tmp', 'w') as f:
+                f.write(text + '\n')
+            os.replace(CTL + '.tmp', CTL)
+        else:
+            writer.stdin.write(text + '\n')
+            writer.stdin.flush()
+        log.write(f'CTL {time.monotonic_ns()} {host} {cause} {text}\n')
+
+    def change(host, key, value, cause):
+        """Sets key on both hosts (a loss on either host is repaired by the other host's writers)."""
+        targets = hosts
+        changed = [h for h in targets if state[h][key] != value]
+        for h in changed:
+            state[h][key] = value
+        if key == 'hb' and changed:
+            log.write(f'SET {time.monotonic_ns()} {value} {cause}\n')
+        return changed
+
+    def apply(updates, cause):
+        dirty = set()
+        for host, key, value in updates:
+            dirty.update(change(host, key, value, cause))
+        for h in hosts:
+            if h in dirty:
+                write(h, cause)
 
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
-    current = None
-    setp(a.high, 'start')
-    current = a.high
+    log.write(f'SET {time.monotonic_ns()} {a.high} start\n')
+    for h in hosts:
+        write(h, 'start')
+    low = {'hb': a.low, 'nrd': a.nrd_low}
     last_event = {}
     last_any = 0
-    ready = set()
     while not stop.is_set():
         try:
             name, now, f = q.get(timeout=0.05)
         except queue.Empty:
             name = None
         if name and f[0] == 'READY':
-            ready.add(name)
             log.write(f'READY {time.monotonic_ns()} {name}\n')
-        elif name and f[2] not in allowed:
+        elif name and (f[2] not in allowed or f[2] not in REASON_KIND):
             log.write(f'IGN {now} {name} {f[1]} {f[2]}\n')
         elif name:
             host_ns = int(f[1])
@@ -94,13 +147,15 @@ def main():
                 log.write(f'EV {now} {name} {host_ns} {f[2]}\n')
             last_event[name] = host_ns
             last_any = now
-            if current != a.low:
-                setp(a.low, f'event:{name}')
-                current = a.low
-        if a.quiet is not None and current == a.low and time.monotonic_ns() - last_any > a.quiet * 1e9:
-            setp(a.high, 'quiet')
-            current = a.high
-    setp(a.high, 'stop')
+            kind = REASON_KIND[f[2]]
+            apply([(name, k, low[k]) for k in sorted(on[kind])], f'event:{name}:{kind}')
+        if a.quiet is not None and time.monotonic_ns() - last_any > a.quiet * 1e9:
+            apply([(hosts[0], 'hb', a.high)] + ([(hosts[0], 'nrd', a.nrd_start)] if a.nrd_start else []), 'quiet')
+    for h in hosts:
+        state[h] = dict(start)
+        write(h, 'stop')
+    log.write(f'SET {time.monotonic_ns()} {a.high} stop\n')
+    # Stop signal for both trigger scripts (they watch for kill -0 3999988)
     subprocess.run(['kill', '-0', '3999988'], stderr=subprocess.DEVNULL)
     subprocess.run(['ssh', '-o', 'BatchMode=yes', a.peer, 'kill -0 3999988 2>/dev/null'])
     writer.stdin.close()
