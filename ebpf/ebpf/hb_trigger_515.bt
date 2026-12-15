@@ -1,0 +1,19 @@
+// hb_trigger.bt for the Orin 5.15-tegra kernels (no usable kfree_skb drop reasons, no syscall tracepoints,
+// no BTF, bpftrace 0.14 whose BEGIN/END probes fail): same output format as hb_trigger.bt,
+//   E <mono_ns> <reason>
+// with 6 = a datagram refused by a UDP socket (udp:udp_fail_queue_rcv_skb; verified 12-11: 4 events =
+// RcvbufErrors 2+2) and 96 = a fragment freed by inet_frag_rbtree_purge (ipfrag_max_dist reinit or a
+// timed-out reassembly queue), the 5.15 counterparts of SOCKET_RCVBUFF and FRAG_TOO_FAR. The kfree_skb call
+// site is matched by address: inet_frag_rbtree_purge is < 0xa0 bytes on this kernel (ksym at +0x90 is still
+// inside it, +0xa0 is inet_frag_destroy_rcu).
+// READY is printed by the first 100 ms tick. Stops when a process named hbtrig_stop exits
+// (hb_agent.py runs a symlink to /bin/true by that name), or after $1 seconds.
+enum skb_drop_reason { SKB_DROP_REASON_PLACEHOLDER };
+
+interval:ms:100 /@ready == 0/ { @ready = 1; printf("READY %llu\n", nsecs); }
+tracepoint:udp:udp_fail_queue_rcv_skb { printf("E %llu 6\n", nsecs); }
+tracepoint:skb:kfree_skb
+/args->location >= kaddr("inet_frag_rbtree_purge") && args->location < kaddr("inet_frag_rbtree_purge") + 0xa0/
+{ printf("E %llu 96\n", nsecs); }
+tracepoint:sched:sched_process_exit /comm == "hbtrig_stop"/ { clear(@ready); clear(@sec); exit(); }
+interval:s:1 { @sec = @sec + 1; if (@sec > $1) { clear(@ready); clear(@sec); exit(); } }
