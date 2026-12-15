@@ -78,3 +78,12 @@ PEER=<subscriber host> ebpf/hb_agent.py agent.log --ctl <control file> [--on-udp
 - `PEER` is an ssh alias with key-based login; `ebpf/` and the control file must be at the same paths on both hosts.
 - `hb_agent.py -h` lists all options (start values, actions per loss cause, quiet-time revert).
 
+### bpftrace without a password
+
+The agent runs bpftrace through `sudo -n` on both hosts:
+
+```
+echo "$USER ALL=(root) NOPASSWD: /usr/bin/bpftrace" | sudo tee /etc/sudoers.d/90-bpftrace
+sudo chmod 440 /etc/sudoers.d/90-bpftrace
+```
+
