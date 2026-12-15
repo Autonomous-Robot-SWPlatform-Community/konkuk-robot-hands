@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """eBPF-triggered runtime tuning for LatencyTest runs built with the control hook (fastdds/patches/0003).
-Runs on the publisher host; --peer (or env PEER) is the ssh alias of the subscriber host.
+Runs on the publisher host; --peer (or env PEER) is the ssh alias of the subscriber host
+(Orin 5.15 kernels: --bt hb_trigger_515.bt).
 
-hb_trigger.bt runs on both hosts (the peer through ssh, ebpf/ at the same path
+The trigger script (--bt, default hb_trigger.bt) runs on both hosts (the peer through ssh, ebpf/ at the same path
 there; bpftrace through sudo -n) and reports drops by reason.
 The agent keeps one control line per host in results/hbctl/period next to the agent (the LT_HB_CTL file of the
 LatencyTest processes; HeartbeatControl.hpp format:
@@ -24,7 +25,7 @@ picks a change up within 2 ms. On stop the files are reset to the start line for
 usage: hb_agent.py <log file> [--low 100] [--high 3000] [--quiet <s>] [--reasons 96,6] [--max 1800]
                    [--on-ip hb,nrd] [--on-udp rcvbuf] [--nrd-low 100] [--nrd-start <us>]
                    [--rcvbuf 524288] [--rcvbuf-start <bytes>] [--rcvbuf-scope data|all]
-                   --peer <host>
+                   --peer <host> [--bt hb_trigger.bt]
 Log lines (local CLOCK_MONOTONIC ns; remote events carry the peer's clock too):
   EV <local_ns> <host> <host_ns> <reason>    first event of a burst (events < 1 ms apart are one burst)
   SET <local_ns> <period_ms> <cause>         every change of the heartbeat period (as before)
@@ -76,13 +77,14 @@ def main():
     ap.add_argument('--rcvbuf-start', type=int, default=None)
     ap.add_argument('--rcvbuf-scope', choices=('data', 'all'), default='data')
     ap.add_argument('--peer', default=os.environ.get('PEER'), required='PEER' not in os.environ)
+    ap.add_argument('--bt', default='hb_trigger.bt')
     a = ap.parse_args()
     hosts = (socket.gethostname(), a.peer)
     allowed = set(a.reasons.split(','))
     on = {'ip': a.on_ip, 'udp': a.on_udp}
     log = open(a.log, 'a', buffering=1)
     q = queue.Queue()
-    bt = ['sudo', '-n', '/usr/bin/bpftrace', '-B', 'line', f'{DIR}/hb_trigger.bt', str(a.max)]
+    bt = ['sudo', '-n', '/usr/bin/bpftrace', '-B', 'line', f'{DIR}/{a.bt}', str(a.max)]
     local = subprocess.Popen(bt, stdout=subprocess.PIPE, text=True)
     remote = subprocess.Popen(['ssh', '-o', 'BatchMode=yes', a.peer, ' '.join(bt)],
                               stdout=subprocess.PIPE, text=True)
@@ -163,9 +165,11 @@ def main():
         state[h] = dict(start)
         write(h, 'stop')
     log.write(f'SET {time.monotonic_ns()} {a.high} stop\n')
-    # Stop signal for both trigger scripts (they watch for kill -0 3999988)
-    subprocess.run(['kill', '-0', '3999988'], stderr=subprocess.DEVNULL)
-    subprocess.run(['ssh', '-o', 'BatchMode=yes', a.peer, 'kill -0 3999988 2>/dev/null'])
+    # Stop signal for both trigger scripts: kill -0 3999988 (syscall tracepoint) and the exit of a process
+    # named hbtrig_stop (kernels without syscall tracepoints, hb_trigger_515.bt).
+    stop_cmd = 'kill -0 3999988 2>/dev/null; ln -sf /bin/true /tmp/hbtrig_stop && /tmp/hbtrig_stop'
+    subprocess.run(['bash', '-c', stop_cmd])
+    subprocess.run(['ssh', '-o', 'BatchMode=yes', a.peer, stop_cmd])
     writer.stdin.close()
     for p in (local, remote, writer):
         try:
