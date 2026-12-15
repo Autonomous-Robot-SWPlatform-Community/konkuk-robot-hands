@@ -1,0 +1,4 @@
+ws_*/
+results/
+__pycache__/
+*.pyc
