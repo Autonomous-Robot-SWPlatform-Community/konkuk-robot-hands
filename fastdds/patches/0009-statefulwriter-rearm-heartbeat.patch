@@ -1,0 +1,27 @@
+StatefulWriter::updateTimes: when the heartbeat period is shortened while a heartbeat is pending, re-arm it so
+the pending heartbeat also fires within the new period.
+
+diff --git a/src/cpp/rtps/writer/StatefulWriter.cpp b/src/cpp/rtps/writer/StatefulWriter.cpp
+index 596a8a2..95cd333 100644
+--- a/src/cpp/rtps/writer/StatefulWriter.cpp
++++ b/src/cpp/rtps/writer/StatefulWriter.cpp
+@@ -1702,6 +1702,19 @@ void StatefulWriter::updateTimes(
+     if (m_times.heartbeatPeriod != times.heartbeatPeriod)
+     {
+         periodic_hb_event_->update_interval(times.heartbeatPeriod);
++
++        // update_interval() only affects the next arming. When the period is shortened while a
++        // heartbeat is pending, re-arm it so the pending one also fires within the new period
++        // instead of waiting out the old one. A pending timer has at most the old period left;
++        // an inactive one reports ~24 h (ResourceEvent's cancel time) and is left alone.
++        const double new_ms = TimeConv::Duration_t2MilliSecondsDouble(times.heartbeatPeriod);
++        const double old_ms = TimeConv::Duration_t2MilliSecondsDouble(m_times.heartbeatPeriod);
++        const double remaining_ms = periodic_hb_event_->getRemainingTimeMilliSec();
++        if (new_ms < old_ms && remaining_ms > new_ms && remaining_ms <= old_ms)
++        {
++            periodic_hb_event_->cancel_timer();
++            periodic_hb_event_->restart_timer();
++        }
+     }
+     if (m_times.nackResponseDelay != times.nackResponseDelay)
+     {
