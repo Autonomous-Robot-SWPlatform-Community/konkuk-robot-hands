@@ -1,0 +1,44 @@
+LatencyTest: the publisher registers its data writer with the runtime control hook.
+
+diff --git a/test/performance/latency/LatencyTestPublisher.cpp b/test/performance/latency/LatencyTestPublisher.cpp
+index 67aff16..19d59d9 100644
+--- a/test/performance/latency/LatencyTestPublisher.cpp
++++ b/test/performance/latency/LatencyTestPublisher.cpp
+@@ -1257,6 +1257,7 @@ bool LatencyTestPublisher::create_data_endpoints()
+     {
+         return false;
+     }
++    hb_control_.set_writer(data_writer_);
+ 
+     // Create Echo DataReader
+     data_reader_ = subscriber_->create_datareader(
+@@ -1279,6 +1280,7 @@ bool LatencyTestPublisher::destroy_data_endpoints()
+     assert(nullptr != subscriber_);
+ 
+     // Delete the endpoints
++    hb_control_.set_writer(nullptr);
+     if (nullptr == data_writer_
+             || ReturnCode_t::RETCODE_OK != publisher_->delete_datawriter(data_writer_))
+     {
+diff --git a/test/performance/latency/LatencyTestPublisher.hpp b/test/performance/latency/LatencyTestPublisher.hpp
+index 309057f..feb5310 100644
+--- a/test/performance/latency/LatencyTestPublisher.hpp
++++ b/test/performance/latency/LatencyTestPublisher.hpp
+@@ -39,6 +39,7 @@
+ #include <fastrtps/types/DynamicTypeBuilderPtr.h>
+ #include <fastrtps/types/MemberDescriptor.h>
+ #include <fastrtps/types/TypeDescriptor.h>
++#include "HeartbeatControl.hpp"
+ #include "LatencyTestTypes.hpp"
+ 
+ #include "../optionarg.hpp"
+@@ -382,6 +383,9 @@ private:
+ 
+     }
+     command_reader_listener_;
++
++    //! Runtime heartbeat period control of data_writer_ (LT_HB_CTL)
++    HeartbeatControl hb_control_{"pub"};
+ };
+ 
+ #endif /* LATENCYPUBLISHER_H_ */
