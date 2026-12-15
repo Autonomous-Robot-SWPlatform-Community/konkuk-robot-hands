@@ -1,0 +1,9 @@
+// Loss trigger for hb_agent.py: one line per freed fragment purged by the ipfrag_max_dist check
+// (FRAG_TOO_FAR, 96) and per datagram refused by a full UDP socket (SOCKET_RCVBUFF, 6).
+//   E <mono_ns> <reason>
+// Tracepoint only, no kprobes. Stops on `kill -0 3999988` or after $1 seconds.
+BEGIN { printf("READY %llu\n", nsecs); }
+tracepoint:skb:kfree_skb /args.reason == 96 || args.reason == 6/ { printf("E %llu %d\n", nsecs, args.reason); }
+tracepoint:syscalls:sys_enter_kill /args.pid == 3999988 && args.sig == 0/ { exit(); }
+interval:s:1 { @sec = @sec + 1; if (@sec > $1) { exit(); } }
+END { clear(@sec); }
