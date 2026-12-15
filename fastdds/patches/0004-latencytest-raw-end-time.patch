@@ -1,0 +1,74 @@
+LatencyTest: the raw data CSV (--export_raw_data) gets a 4th column with the steady_clock time (ns) at
+which each sample completed.
+
+diff --git a/test/performance/latency/LatencyTestPublisher.cpp b/test/performance/latency/LatencyTestPublisher.cpp
+index 9697da4..3b4a1ac 100644
+--- a/test/performance/latency/LatencyTestPublisher.cpp
++++ b/test/performance/latency/LatencyTestPublisher.cpp
+@@ -391,7 +391,7 @@ bool LatencyTestPublisher::init(
+         raw_sample_count_ = 0;
+         std::ofstream data_file;
+         data_file.open(raw_data_file_);
+-        data_file << "Sample,Payload [Bytes],Latency [us]" << std::endl;
++        data_file << "Sample,Payload [Bytes],Latency [us],End [steady ns]" << std::endl;
+     }
+ 
+     // Endpoints using dynamic data endpoints span the whole test duration
+@@ -602,6 +602,8 @@ void LatencyTestPublisher::LatencyDataReaderListener::on_data_available(
+                 {
+                     pub->times_.push_back(roundtrip);
+                     ++pub->received_count_;
++                    pub->end_ns_.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                std::chrono::steady_clock::now().time_since_epoch()).count());
+                 }
+ 
+                 // Reset seqnum from out data
+@@ -631,6 +633,8 @@ void LatencyTestPublisher::LatencyDataReaderListener::on_data_available(
+             {
+                 pub->times_.push_back(pub->round_last_roundtrip_);
+                 ++pub->received_count_;
++                pub->end_ns_.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                            std::chrono::steady_clock::now().time_since_epoch()).count());
+ 
+             }
+             pub->round_has_value_ = false;
+@@ -805,6 +809,7 @@ bool LatencyTestPublisher::test(
+ 
+     // Signal the subscribers the publisher is READY
+     times_.clear();
++    end_ns_.clear();
+     TestCommandType command;
+     command.m_command = READY;
+     if (!command_writer_->write(&command))
+@@ -967,6 +972,7 @@ bool LatencyTestPublisher::test(
+ 
+     // Drop the first measurement, as it's usually not representative
+     times_.erase(times_.begin());
++    end_ns_.erase(end_ns_.begin());
+ 
+     // Log all data to CSV file if specified
+     if (raw_data_file_ != "")
+@@ -1075,7 +1081,9 @@ void LatencyTestPublisher::export_raw_data(
+     for (std::vector<std::chrono::duration<double, std::micro>>::iterator tit = times_.begin(); tit != times_.end();
+             ++tit)
+     {
+-        data_file << ++raw_sample_count_ << "," << datasize << "," << (*tit).count() << std::endl;
++        size_t i = static_cast<size_t>(tit - times_.begin());
++        data_file << ++raw_sample_count_ << "," << datasize << "," << (*tit).count() << ","
++                  << (i < end_ns_.size() ? end_ns_[i] : 0) << std::endl;
+     }
+     data_file.close();
+ }
+diff --git a/test/performance/latency/LatencyTestPublisher.hpp b/test/performance/latency/LatencyTestPublisher.hpp
+index 5132266..309057f 100644
+--- a/test/performance/latency/LatencyTestPublisher.hpp
++++ b/test/performance/latency/LatencyTestPublisher.hpp
+@@ -177,6 +177,8 @@ private:
+     std::chrono::steady_clock::time_point end_time_;
+     std::chrono::duration<double, std::micro> overhead_time_;
+     std::vector<std::chrono::duration<double, std::micro>> times_;
++    // steady_clock time (ns) at which each times_ entry was recorded, exported as a 4th raw column
++    std::vector<int64_t> end_ns_;
+ 
+     /* Data */
+     eprosima::fastrtps::SampleInfo_t sampleinfo_;
