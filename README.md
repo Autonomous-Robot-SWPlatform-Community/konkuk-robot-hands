@@ -31,3 +31,21 @@ ebpf/              runtime tuning agent and eBPF loss triggers
 
 0006-0012 also apply without 0001-0005.
 
+## Runtime control hook
+
+With `LT_HB_CTL=<file>` set, the LatencyTest publisher and subscriber poll the file every 2 ms. It holds
+whitespace-separated tokens:
+
+```
+hb=<ms>          heartbeat period of the data writer (DataWriter::set_qos)
+nrd=<us>         nackResponseDelay of the data writer
+rcvbuf=<bytes>   SO_RCVBUF on the user-data receive sockets of the process
+rcvscope=all     apply rcvbuf to every UDP socket of the process instead
+```
+
+```
+echo "hb=100 nrd=100" > /tmp/hbctl     # takes effect within 2 ms
+```
+
+A value is applied when it changes. The reader heartbeatResponseDelay cannot be changed at runtime.
+
