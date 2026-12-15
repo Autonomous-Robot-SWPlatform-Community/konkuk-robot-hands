@@ -87,3 +87,10 @@ echo "$USER ALL=(root) NOPASSWD: /usr/bin/bpftrace" | sudo tee /etc/sudoers.d/90
 sudo chmod 440 /etc/sudoers.d/90-bpftrace
 ```
 
+## Build
+
+```
+fastdds/get_source.sh ~/fastdds-2.14.6
+docker/build_ws.sh ~/fastdds-2.14.6 [workspace dir]     # each host (or once per architecture, then copy)
+```
+LatencyTest is at `<workspace>/build/fastrtps/test/performance/latency/LatencyTest`.
