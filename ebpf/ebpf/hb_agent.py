@@ -13,7 +13,8 @@ Actions:
   hb      heartbeat period HIGH -> LOW on both hosts (a loss on either host is repaired by the
           other host's writers)
   nrd     nackResponseDelay -> --nrd-low (us) on both hosts
-  rcvbuf  SO_RCVBUF -> --rcvbuf (bytes) on the host that dropped (the receiver)
+  rcvbuf  SO_RCVBUF -> --rcvbuf (bytes) on the host that dropped (the receiver); user-data sockets
+          only, or every UDP socket with --rcvbuf-scope all
 The start line carries hb=HIGH only; nrd and rcvbuf appear once changed (or from the start with
 --nrd-start / --rcvbuf-start), so until then the profile values stay.
 By default the low values are kept; --quiet <s> returns hb (and nrd, if --nrd-start is given) to
@@ -22,7 +23,7 @@ picks a change up within 2 ms. On stop the files are reset to the start line for
 --reasons lists the reasons that count as loss (default 96); other events are logged as IGN.
 usage: hb_agent.py <log file> [--low 100] [--high 3000] [--quiet <s>] [--reasons 96,6] [--max 1800]
                    [--on-ip hb,nrd] [--on-udp rcvbuf] [--nrd-low 100] [--nrd-start <us>]
-                   [--rcvbuf 524288] [--rcvbuf-start <bytes>]
+                   [--rcvbuf 524288] [--rcvbuf-start <bytes>] [--rcvbuf-scope data|all]
                    --peer <host>
 Log lines (local CLOCK_MONOTONIC ns; remote events carry the peer's clock too):
   EV <local_ns> <host> <host_ns> <reason>    first event of a burst (events < 1 ms apart are one burst)
@@ -73,6 +74,7 @@ def main():
     ap.add_argument('--nrd-low', type=int, default=100)
     ap.add_argument('--rcvbuf', type=int, default=524288)
     ap.add_argument('--rcvbuf-start', type=int, default=None)
+    ap.add_argument('--rcvbuf-scope', choices=('data', 'all'), default='data')
     ap.add_argument('--peer', default=os.environ.get('PEER'), required='PEER' not in os.environ)
     a = ap.parse_args()
     hosts = (socket.gethostname(), a.peer)
@@ -96,6 +98,8 @@ def main():
 
     def line(s):
         out = [f'hb={s["hb"]}'] + [f'{k}={s[k]}' for k in ('nrd', 'rcvbuf') if s[k] is not None]
+        if s['rcvbuf'] is not None and a.rcvbuf_scope == 'all':
+            out.append('rcvscope=all')
         return ' '.join(out)
 
     def write(host, cause):
