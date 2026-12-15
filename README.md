@@ -61,3 +61,20 @@ HBCTL <ns> <pub|sub> rcvbuf=<requested> scope=<data|all> sockets=<n> skipped=<n>
 
 The receive buffer read-back is twice the request, capped at `net.core.rmem_max`.
 
+## eBPF agent
+
+`ebpf/hb_agent.py` runs on the publisher host. It starts a trigger script with bpftrace on both hosts (the subscriber
+host through ssh) and rewrites the control file of each host on the first loss event:
+
+- IP packet loss (FRAG_TOO_FAR): heartbeat 3 s -> 100 ms and nackResponseDelay -> 100 us on both hosts
+- UDP packet loss (receive buffer full): receive buffer -> 512 KB on the host that dropped
+
+```
+PEER=<subscriber host> ebpf/hb_agent.py agent.log --ctl <control file> [--on-udp rcvbuf,hb] [--quiet <s>]
+```
+
+- `hb_trigger.bt`: Linux 6.x (kfree_skb drop reasons). `hb_trigger_515.bt`: Linux 5.15 on Jetson Orin
+  (`--bt hb_trigger_515.bt`).
+- `PEER` is an ssh alias with key-based login; `ebpf/` and the control file must be at the same paths on both hosts.
+- `hb_agent.py -h` lists all options (start values, actions per loss cause, quiet-time revert).
+
