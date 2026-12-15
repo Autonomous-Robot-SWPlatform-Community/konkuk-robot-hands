@@ -1,0 +1,127 @@
+LatencyTest: --round_timeout <ms> bounds the wait for one round's echoes (default 100 ms, as before).
+
+diff --git a/test/performance/latency/LatencyTestPublisher.cpp b/test/performance/latency/LatencyTestPublisher.cpp
+index 1429814..ca65ec0 100644
+--- a/test/performance/latency/LatencyTestPublisher.cpp
++++ b/test/performance/latency/LatencyTestPublisher.cpp
+@@ -81,12 +81,14 @@ bool LatencyTestPublisher::init(
+         bool data_loans,
+         Arg::EnablerValue shared_memory,
+         int forced_domain,
+-        LatencyDataSizes& latency_data_sizes)
++        LatencyDataSizes& latency_data_sizes,
++        std::chrono::milliseconds round_timeout)
+ {
+     // Initialize state
+     xml_config_file_ = xml_config_file;
+     samples_ = samples;
+     subscribers_ = subscribers;
++    round_timeout_ = round_timeout;
+     export_csv_ = export_csv;
+     export_prefix_ = export_prefix;
+     reliable_ = reliable;
+@@ -864,7 +866,7 @@ bool LatencyTestPublisher::test(
+         std::unique_lock<std::mutex> lock(mutex_);
+         // the wait timeouts due possible message leaks
+         data_msg_cv_.wait_for(lock,
+-                std::chrono::milliseconds(100),
++                round_timeout_,
+                 [&]()
+                 {
+                     return data_msg_count_ >= subscribers_;
+diff --git a/test/performance/latency/LatencyTestPublisher.hpp b/test/performance/latency/LatencyTestPublisher.hpp
+index 9e479f3..e96b491 100644
+--- a/test/performance/latency/LatencyTestPublisher.hpp
++++ b/test/performance/latency/LatencyTestPublisher.hpp
+@@ -103,7 +103,8 @@ public:
+             bool data_loans,
+             Arg::EnablerValue shared_memory,
+             int forced_domain,
+-            LatencyDataSizes& latency_data_sizes);
++            LatencyDataSizes& latency_data_sizes,
++            std::chrono::milliseconds round_timeout = std::chrono::milliseconds(100));
+ 
+     void run();
+ 
+@@ -212,6 +213,12 @@ private:
+     unsigned int samples_ = 0;
+     bool hostname_ = false;
+     uint32_t pid_ = 0;
++    //! Per-round deadline for all `subscribers_` echoes to arrive before the round is
++    //! abandoned (see data_msg_cv_.wait_for() in test()). Defaults to 100ms, matching the
++    //! historical hard-coded value; overridable via --round_timeout for experiments that
++    //! want to capture rounds recovered by RTPS-level retransmission instead of discarding
++    //! them (RELIABLE's default heartbeat_period is 3000ms, well above the old default).
++    std::chrono::milliseconds round_timeout_{100};
+ 
+     /* Topics */
+     eprosima::fastdds::dds::Topic* latency_data_sub_topic_ = nullptr;
+diff --git a/test/performance/latency/main_LatencyTest.cpp b/test/performance/latency/main_LatencyTest.cpp
+index f6a5a9a..b8c9ecc 100644
+--- a/test/performance/latency/main_LatencyTest.cpp
++++ b/test/performance/latency/main_LatencyTest.cpp
+@@ -21,6 +21,7 @@
+ #include <iostream>
+ #include <iomanip>
+ #include <bitset>
++#include <chrono>
+ #include <cstdint>
+ #include <fstream>
+ 
+@@ -65,7 +66,8 @@ enum  optionIndex
+     FILE_R,
+     DATA_SHARING,
+     DATA_LOAN,
+-    SHARED_MEMORY
++    SHARED_MEMORY,
++    ROUND_TIMEOUT
+ };
+ 
+ enum TestAgent
+@@ -114,6 +116,9 @@ const option::Descriptor usage[] = {
+     },
+     { SUBSCRIBERS,     0, "n", "subscribers",     Arg::Numeric,
+       "  -n <num>,    --subscribers=<arg>   Number of subscribers." },
++    { ROUND_TIMEOUT,   0, "",  "round_timeout",   Arg::Numeric,
++      "               --round_timeout=<ms>  Per-round deadline (ms) to wait for all subscribers'\n"
++      "                                     echoes before abandoning the round. Default: 100." },
+     { EXPORT_CSV,      0, "",  "export_csv",      Arg::None,
+       "               --export_csv          Flag to export a CSV file." },
+     { EXPORT_RAW_DATA, 0, "",  "export_raw_data", Arg::String,
+@@ -225,6 +230,7 @@ int main(
+     Arg::EnablerValue data_sharing = Arg::EnablerValue::NO_SET;
+     bool data_loans = false;
+     Arg::EnablerValue shared_memory = Arg::EnablerValue::NO_SET;
++    int round_timeout_ms = 100;
+ 
+     argc -= (argc > 0);
+     argv += (argc > 0); // skip program name argv[0] if present
+@@ -303,6 +309,9 @@ int main(
+             case SUBSCRIBERS:
+                 subscribers = strtol(opt.arg, nullptr, 10);
+                 break;
++            case ROUND_TIMEOUT:
++                round_timeout_ms = strtol(opt.arg, nullptr, 10);
++                break;
+             case ECHO_OPT:
+                 if (strcmp(opt.arg, "true") == 0)
+                 {
+@@ -496,7 +505,8 @@ int main(
+         LatencyTestPublisher latency_publisher;
+         if (latency_publisher.init(subscribers, samples, reliable, seed, hostname, export_csv, export_prefix,
+                 raw_data_file, pub_part_property_policy, pub_property_policy, xml_config_file,
+-                dynamic_types, data_sharing, data_loans, shared_memory, forced_domain, data_sizes))
++                dynamic_types, data_sharing, data_loans, shared_memory, forced_domain, data_sizes,
++                std::chrono::milliseconds(round_timeout_ms)))
+         {
+             latency_publisher.run();
+             latency_publisher.destroy_user_entities();
+@@ -533,7 +543,7 @@ int main(
+         bool pub_init = latency_publisher.init(subscribers, samples, reliable, seed, hostname, export_csv,
+                         export_prefix, raw_data_file, pub_part_property_policy, pub_property_policy,
+                         xml_config_file, dynamic_types, data_sharing, data_loans, shared_memory, forced_domain,
+-                        data_sizes);
++                        data_sizes, std::chrono::milliseconds(round_timeout_ms));
+ 
+         // Initialize subscribers
+         std::vector<std::shared_ptr<LatencyTestSubscriber>> latency_subscribers;
