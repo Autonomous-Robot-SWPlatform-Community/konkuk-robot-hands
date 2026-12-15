@@ -1,0 +1,44 @@
+LatencyTest: the subscriber registers its echo writer with the runtime control hook.
+
+diff --git a/test/performance/latency/LatencyTestSubscriber.cpp b/test/performance/latency/LatencyTestSubscriber.cpp
+index c9d2813..c4fdf7b 100644
+--- a/test/performance/latency/LatencyTestSubscriber.cpp
++++ b/test/performance/latency/LatencyTestSubscriber.cpp
+@@ -922,6 +922,7 @@ bool LatencyTestSubscriber::create_data_endpoints()
+         EPROSIMA_LOG_ERROR(LatencyTest, "ERROR creating the subscriber data writer");
+         return false;
+     }
++    hb_control_.set_writer(data_writer_);
+ 
+     if (nullptr ==
+             (data_reader_ = subscriber_->create_datareader(
+@@ -943,6 +944,7 @@ bool LatencyTestSubscriber::destroy_data_endpoints()
+     assert(nullptr != subscriber_);
+ 
+     // Delete the endpoints
++    hb_control_.set_writer(nullptr);
+     if (nullptr == data_writer_
+             || ReturnCode_t::RETCODE_OK != publisher_->delete_datawriter(data_writer_))
+     {
+diff --git a/test/performance/latency/LatencyTestSubscriber.hpp b/test/performance/latency/LatencyTestSubscriber.hpp
+index f3d91ba..04f1ed0 100644
+--- a/test/performance/latency/LatencyTestSubscriber.hpp
++++ b/test/performance/latency/LatencyTestSubscriber.hpp
+@@ -38,6 +38,7 @@
+ #include <fastrtps/types/DynamicTypeBuilderPtr.h>
+ #include <fastrtps/types/MemberDescriptor.h>
+ #include <fastrtps/types/TypeDescriptor.h>
++#include "HeartbeatControl.hpp"
+ #include "LatencyTestTypes.hpp"
+ 
+ #include "../optionarg.hpp"
+@@ -288,6 +289,9 @@ private:
+ 
+     }
+     command_reader_listener_;
++
++    //! Runtime heartbeat period control of the echo data_writer_ (LT_HB_CTL)
++    HeartbeatControl hb_control_{"sub"};
+ };
+ 
+ #endif /* LATENCYTESTSUBSCRIBER_H_ */
