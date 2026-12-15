@@ -49,3 +49,15 @@ echo "hb=100 nrd=100" > /tmp/hbctl     # takes effect within 2 ms
 
 A value is applied when it changes. The reader heartbeatResponseDelay cannot be changed at runtime.
 
+### Output
+
+Each change prints one line (steady clock ns, comparable with bpftrace's `nsecs` on the same host):
+
+```
+HBCTL <ns> <pub|sub> period_ms=<requested> ret=<return code> readback_ms=<value after set_qos>
+HBCTL <ns> <pub|sub> nrd_us=<requested> ret=<return code> readback_us=<value after set_qos>
+HBCTL <ns> <pub|sub> rcvbuf=<requested> scope=<data|all> sockets=<n> skipped=<n> failed=<n> readback=<min>-<max> ports=<list>
+```
+
+The receive buffer read-back is twice the request, capped at `net.core.rmem_max`.
+
