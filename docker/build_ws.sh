@@ -11,4 +11,6 @@ mkdir -p "$W"; W=$(cd "$W" && pwd)
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$W:/ws" -v "$SRC:/ws/src/fastrtps:ro" perftest-jazzy:base bash -c \
   "source /opt/ros/jazzy/setup.bash && cd /ws && colcon build --packages-select fastrtps \
    --cmake-args -DCMAKE_BUILD_TYPE=Release -DSECURITY=ON -DPERFORMANCE_TESTS=ON 2>&1 | tail -3"
+B=$W/build/fastrtps/test/performance/latency/LatencyTest
+grep -q LT_HB_CTL "$B" || { echo "LatencyTest without the control hook"; exit 1; }
 echo "built $W"
