@@ -1,0 +1,65 @@
+LatencyTest: parse demands files whose lines hold a single payload (the original parser called substr
+past the end of such a line); empty fields are skipped.
+
+diff --git a/test/performance/latency/main_LatencyTest.cpp b/test/performance/latency/main_LatencyTest.cpp
+index ee4a5ee..f6a5a9a 100644
+--- a/test/performance/latency/main_LatencyTest.cpp
++++ b/test/performance/latency/main_LatencyTest.cpp
+@@ -143,39 +143,34 @@ bool load_demands_payload(
+     }
+ 
+     std::string line;
+-    size_t start;
+-    size_t end;
+-    bool more = true;
+     while (std::getline(fi, line))
+     {
+-        start = 0;
+-        end = line.find(DELIM);
+-        more = true;
+-        while (more)
++        size_t start = 0;
++        while (start <= line.size())
+         {
+-            std::istringstream iss(line.substr(start, end - start));
++            size_t end = line.find(DELIM, start);
++            std::string token = line.substr(start,
++                            end == std::string::npos ? std::string::npos : end - start);
+ 
+-            uint32_t payload;
+-            iss >> payload;
+-            if (payload < 16)
++            if (!token.empty())
+             {
+-                std::cout << "Payload must be a positive number greater or equal to 16" << std::endl;
+-                return false;
+-            }
++                std::istringstream iss(token);
++                uint32_t payload;
++                iss >> payload;
++                if (payload < 16)
++                {
++                    std::cout << "Payload must be a positive number greater or equal to 16" << std::endl;
++                    return false;
++                }
+ 
+-            demands.push_back(payload);
++                demands.push_back(payload);
++            }
+ 
+-            start = end + DELIM.length();
+-            end = line.find(DELIM, start);
+             if (end == std::string::npos)
+             {
+-                more = false;
+-                std::istringstream n_iss(line.substr(start, end - start));
+-                if (n_iss >> payload)
+-                {
+-                    demands.push_back(payload);
+-                }
++                break;
+             }
++            start = end + DELIM.length();
+         }
+     }
+     fi.close();
