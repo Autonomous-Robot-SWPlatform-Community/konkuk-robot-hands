@@ -13,3 +13,21 @@ docker/            build image and workspace build (x86_64 and arm64)
 ebpf/              runtime tuning agent and eBPF loss triggers
 ```
 
+## Patches
+
+| patch | |
+|---|---|
+| 0001 | LatencyTest: demands files with a single payload per line |
+| 0002 | LatencyTest `--round_timeout <ms>`: wait for one round's echoes (default 100 ms) |
+| 0003 | LatencyTest `--last_of_n`: a round completes when the echoes of all subscribers arrived |
+| 0004 | raw CSV gets the completion time of each sample (steady clock ns) |
+| 0005 | `LT_START_DELAY_MS`: wait after discovery before the first sample |
+| 0006 | runtime control hook `LT_HB_CTL=<file>` (HeartbeatControl.hpp): heartbeat period |
+| 0007, 0008 | the publisher data writer and the subscriber echo writer use the hook |
+| 0009 | StatefulWriter: a pending heartbeat is re-armed when the period is shortened, so a shorter period applies at once |
+| 0010 | hook: nackResponseDelay |
+| 0011 | hook: socket receive buffer |
+| 0012 | hook: receive buffer on the user-data sockets only (`rcvscope=all` for every socket) |
+
+0006-0012 also apply without 0001-0005.
+
