@@ -1,0 +1,146 @@
+HeartbeatControl: rcvbuf applies only to the user-data receive sockets of the writer's domain;
+rcvscope=all keeps the previous behaviour (every UDP socket).
+
+diff --git a/test/performance/latency/HeartbeatControl.hpp b/test/performance/latency/HeartbeatControl.hpp
+index 8f2fc86..5f998bb 100644
+--- a/test/performance/latency/HeartbeatControl.hpp
++++ b/test/performance/latency/HeartbeatControl.hpp
+@@ -7,12 +7,18 @@
+  * whitespace-separated tokens:
+  *   <ms> or hb=<ms>   heartbeat period of the registered writer (DataWriter::set_qos)
+  *   nrd=<us>          nackResponseDelay of the registered writer (DataWriter::set_qos)
+- *   rcvbuf=<bytes>    SO_RCVBUF on every AF_INET/AF_INET6 datagram socket of this process
++ *   rcvbuf=<bytes>    SO_RCVBUF on the user-data receive sockets of this process
++ *   rcvscope=all      apply rcvbuf to every AF_INET/AF_INET6 datagram socket instead (also the
++ *                     discovery and send sockets)
++ * User-data sockets are those bound to the RTPS default user-traffic ports of the writer's domain d:
++ * 7401 + 250d (multicast) and 7411 + 250d + 2p (unicast, participant p). Discovery (metatraffic)
++ * uses 7400 + 250d and 7410 + 250d + 2p; send sockets are bound to ephemeral ports. rcvbuf waits
++ * until a writer has been registered, because the domain comes from it.
+  * A value is applied when it differs from the one last applied. Each attempt prints one line:
+  *   HBCTL <steady_ns> <role> period_ms=<requested> ret=<ReturnCode_t> readback_ms=<get_qos value>
+  *   HBCTL <steady_ns> <role> nrd_us=<requested> ret=<ReturnCode_t> readback_us=<get_qos value>
+- *   HBCTL <steady_ns> <role> rcvbuf=<requested> sockets=<n> failed=<n> readback=<min>-<max>
+- *         ports=<p1,p2,...>
++ *   HBCTL <steady_ns> <role> rcvbuf=<requested> scope=<data|all> sockets=<n> skipped=<n> failed=<n>
++ *         readback=<min>-<max> ports=<p1,p2,...>
+  * readback for rcvbuf is getsockopt(SO_RCVBUF): the kernel doubles the request and caps it at
+  * net.core.rmem_max. The heartbeatResponseDelay of readers is not covered: DataReader::set_qos only
+  * takes reliable_reader_qos before the reader is enabled.
+@@ -38,6 +44,9 @@
+ #include <netinet/in.h>
+ #include <sys/socket.h>
+ 
++#include <fastdds/dds/domain/DomainParticipant.hpp>
++#include <fastdds/dds/publisher/Publisher.hpp>
++
+ #include <fastdds/dds/publisher/DataWriter.hpp>
+ #include <fastdds/dds/publisher/qos/DataWriterQos.hpp>
+ 
+@@ -76,6 +85,11 @@ public:
+     {
+         std::lock_guard<std::mutex> guard(mutex_);
+         writer_ = writer;
++        if (writer != nullptr)
++        {
++            // Kept after the writer is gone: the participant's sockets stay open
++            domain_ = static_cast<long>(writer->get_publisher()->get_participant()->get_domain_id());
++        }
+         applied_ms_ = -1;
+         applied_nrd_us_ = -1;
+         // New endpoints may have opened new sockets
+@@ -92,6 +106,7 @@ private:
+         long hb_ms = -1;
+         long nrd_us = -1;
+         long rcvbuf = -1;
++        bool all = false;
+     };
+ 
+     void loop()
+@@ -109,9 +124,10 @@ private:
+                 {
+                     apply_nrd(req.nrd_us);
+                 }
+-                if (req.rcvbuf > 0 && req.rcvbuf != applied_rcvbuf_)
++                if (req.rcvbuf > 0 && (req.rcvbuf != applied_rcvbuf_ || req.all != applied_all_) &&
++                        (req.all || domain_ >= 0))
+                 {
+-                    apply_rcvbuf(req.rcvbuf);
++                    apply_rcvbuf(req.rcvbuf, req.all);
+                 }
+             }
+             std::this_thread::sleep_for(std::chrono::milliseconds(2));
+@@ -141,6 +157,10 @@ private:
+             {
+                 req.rcvbuf = value;
+             }
++            else if (key == "rcvscope")
++            {
++                req.all = token.substr(eq + 1) == "all";
++            }
+         }
+         return req;
+     }
+@@ -178,12 +198,15 @@ private:
+                   << " readback_us=" << readback << std::endl;
+     }
+ 
+-    //! Sets SO_RCVBUF on every IPv4/IPv6 datagram socket found in /proc/self/fd. Fast DDS keeps its
+-    //! sockets inside the transport, so they are found by type instead of by handle.
++    //! Sets SO_RCVBUF on the user-data sockets (or, with all, every IPv4/IPv6 datagram socket) found in
++    //! /proc/self/fd. Fast DDS keeps its sockets inside the transport, so they are found by type and
++    //! bound port instead of by handle.
+     void apply_rcvbuf(
+-            long bytes)
++            long bytes,
++            bool all)
+     {
+         int sockets = 0;
++        int skipped = 0;
+         int failed = 0;
+         std::string ports;
+         int min_rb = 0;
+@@ -198,6 +221,11 @@ private:
+                     continue;
+                 }
+                 int port = local_port(fd);
++                if (!all && !is_user_data_port(port))
++                {
++                    ++skipped;
++                    continue;
++                }
+                 int value = static_cast<int>(bytes);
+                 int readback = 0;
+                 socklen_t len = sizeof(readback);
+@@ -215,9 +243,19 @@ private:
+             closedir(dir);
+         }
+         applied_rcvbuf_ = bytes;
+-        std::cout << "HBCTL " << now_ns() << " " << role_ << " rcvbuf=" << bytes << " sockets=" << sockets
+-                  << " failed=" << failed << " readback=" << min_rb << "-" << max_rb << " ports=" << ports
+-                  << std::endl;
++        applied_all_ = all;
++        std::cout << "HBCTL " << now_ns() << " " << role_ << " rcvbuf=" << bytes << " scope="
++                  << (all ? "all" : "data") << " sockets=" << sockets << " skipped=" << skipped
++                  << " failed=" << failed << " readback=" << min_rb << "-" << max_rb << " ports="
++                  << ports << std::endl;
++    }
++
++    //! RTPS default port mapping (PB 7400, DG 250, PG 2, d1 1 multicast, d3 11 unicast).
++    bool is_user_data_port(
++            int port) const
++    {
++        long offset = port - 7400 - 250 * domain_;
++        return offset == 1 || (offset >= 11 && offset < 250 && offset % 2 == 1);
+     }
+ 
+     static int local_port(
+@@ -270,6 +308,8 @@ private:
+     long applied_ms_ = -1;
+     long applied_nrd_us_ = -1;
+     long applied_rcvbuf_ = -1;
++    bool applied_all_ = false;
++    long domain_ = -1;
+ };
+ 
+ #endif // LATENCYTEST_HEARTBEATCONTROL_HPP_
