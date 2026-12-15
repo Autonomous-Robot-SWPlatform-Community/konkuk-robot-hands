@@ -4,6 +4,8 @@ Changes the reliability parameters of a running Fast DDS 2.14.6 (ROS 2 Jazzy) La
 heartbeat period, nackResponseDelay and the socket receive buffer. An eBPF agent detects UDP and IP packet loss in
 the kernel and applies the matching change while the benchmark runs.
 
+The earlier Fast DDS / Micro-XRCE-DDS latency benchmark of this repository is kept in `xrce-benchmark/`.
+
 ## Layout
 
 ```
