@@ -5,8 +5,8 @@ Runs on the publisher host; --peer (or env PEER) is the ssh alias of the subscri
 
 The trigger script (--bt, default hb_trigger.bt) runs on both hosts (the peer through ssh, ebpf/ at the same path
 there; bpftrace through sudo -n) and reports drops by reason.
-The agent keeps one control line per host in results/hbctl/period next to the agent (the LT_HB_CTL file of the
-LatencyTest processes; HeartbeatControl.hpp format:
+The agent keeps one control line per host in the --ctl file (the LT_HB_CTL file of the LatencyTest processes, same
+path on both hosts; HeartbeatControl.hpp format:
 `hb=<ms> nrd=<us> [rcvbuf=<bytes>]`) and changes it by the reason of the first loss event:
   IP packet loss  (96, FRAG_TOO_FAR)   -> --on-ip actions (default hb,nrd)
   UDP packet loss (6, SOCKET_RCVBUFF)  -> --on-udp actions (default rcvbuf)
@@ -22,7 +22,7 @@ By default the low values are kept; --quiet <s> returns hb (and nrd, if --nrd-st
 the start values after that many seconds without events (rcvbuf is not shrunk). HeartbeatControl
 picks a change up within 2 ms. On stop the files are reset to the start line for the next run.
 --reasons lists the reasons that count as loss (default 96); other events are logged as IGN.
-usage: hb_agent.py <log file> [--low 100] [--high 3000] [--quiet <s>] [--reasons 96,6] [--max 1800]
+usage: hb_agent.py <log file> --ctl <file> [--low 100] [--high 3000] [--quiet <s>] [--reasons 96,6] [--max 1800]
                    [--on-ip hb,nrd] [--on-udp rcvbuf] [--nrd-low 100] [--nrd-start <us>]
                    [--rcvbuf 524288] [--rcvbuf-start <bytes>] [--rcvbuf-scope data|all]
                    --peer <host> [--bt hb_trigger.bt]
@@ -42,7 +42,6 @@ import threading
 import time
 
 DIR = os.path.dirname(os.path.abspath(__file__))
-CTL = DIR + '/results/hbctl/period'
 REASON_KIND = {'96': 'ip', '6': 'udp'}
 
 
@@ -78,7 +77,9 @@ def main():
     ap.add_argument('--rcvbuf-scope', choices=('data', 'all'), default='data')
     ap.add_argument('--peer', default=os.environ.get('PEER'), required='PEER' not in os.environ)
     ap.add_argument('--bt', default='hb_trigger.bt')
+    ap.add_argument('--ctl', required=True)
     a = ap.parse_args()
+    CTL = os.path.abspath(a.ctl)
     hosts = (socket.gethostname(), a.peer)
     allowed = set(a.reasons.split(','))
     on = {'ip': a.on_ip, 'udp': a.on_udp}
