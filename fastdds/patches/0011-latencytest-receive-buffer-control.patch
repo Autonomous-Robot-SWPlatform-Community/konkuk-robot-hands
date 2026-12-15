@@ -1,0 +1,184 @@
+HeartbeatControl: rcvbuf=<bytes> sets SO_RCVBUF on every UDP socket of the process at runtime.
+
+diff --git a/test/performance/latency/HeartbeatControl.hpp b/test/performance/latency/HeartbeatControl.hpp
+index c237d1b..8f2fc86 100644
+--- a/test/performance/latency/HeartbeatControl.hpp
++++ b/test/performance/latency/HeartbeatControl.hpp
+@@ -1,16 +1,21 @@
+ /**
+  * @file HeartbeatControl.hpp
+  *
+- * Experiment hook: changes the heartbeat period and nackResponseDelay of a running DataWriter.
++ * Experiment hook: changes the heartbeat period and nackResponseDelay of a running DataWriter and
++ * the receive buffer of the process's UDP sockets.
+  * If the environment variable LT_HB_CTL names a file, a thread polls it every 2 ms. The file holds
+  * whitespace-separated tokens:
+  *   <ms> or hb=<ms>   heartbeat period of the registered writer (DataWriter::set_qos)
+  *   nrd=<us>          nackResponseDelay of the registered writer (DataWriter::set_qos)
++ *   rcvbuf=<bytes>    SO_RCVBUF on every AF_INET/AF_INET6 datagram socket of this process
+  * A value is applied when it differs from the one last applied. Each attempt prints one line:
+  *   HBCTL <steady_ns> <role> period_ms=<requested> ret=<ReturnCode_t> readback_ms=<get_qos value>
+  *   HBCTL <steady_ns> <role> nrd_us=<requested> ret=<ReturnCode_t> readback_us=<get_qos value>
+- * The heartbeatResponseDelay of readers is not covered: DataReader::set_qos only takes
+- * reliable_reader_qos before the reader is enabled.
++ *   HBCTL <steady_ns> <role> rcvbuf=<requested> sockets=<n> failed=<n> readback=<min>-<max>
++ *         ports=<p1,p2,...>
++ * readback for rcvbuf is getsockopt(SO_RCVBUF): the kernel doubles the request and caps it at
++ * net.core.rmem_max. The heartbeatResponseDelay of readers is not covered: DataReader::set_qos only
++ * takes reliable_reader_qos before the reader is enabled.
+  * steady_ns is std::chrono::steady_clock (CLOCK_MONOTONIC), comparable with bpftrace's nsecs on the
+  * same host. Without LT_HB_CTL nothing is started.
+  */
+@@ -18,6 +23,7 @@
+ #ifndef LATENCYTEST_HEARTBEATCONTROL_HPP_
+ #define LATENCYTEST_HEARTBEATCONTROL_HPP_
+ 
++#include <algorithm>
+ #include <atomic>
+ #include <chrono>
+ #include <cstdlib>
+@@ -28,6 +34,10 @@
+ #include <string>
+ #include <thread>
+ 
++#include <dirent.h>
++#include <netinet/in.h>
++#include <sys/socket.h>
++
+ #include <fastdds/dds/publisher/DataWriter.hpp>
+ #include <fastdds/dds/publisher/qos/DataWriterQos.hpp>
+ 
+@@ -68,6 +78,11 @@ public:
+         writer_ = writer;
+         applied_ms_ = -1;
+         applied_nrd_us_ = -1;
++        // New endpoints may have opened new sockets
++        if (writer != nullptr)
++        {
++            applied_rcvbuf_ = -1;
++        }
+     }
+ 
+ private:
+@@ -76,6 +91,7 @@ private:
+     {
+         long hb_ms = -1;
+         long nrd_us = -1;
++        long rcvbuf = -1;
+     };
+ 
+     void loop()
+@@ -93,6 +109,10 @@ private:
+                 {
+                     apply_nrd(req.nrd_us);
+                 }
++                if (req.rcvbuf > 0 && req.rcvbuf != applied_rcvbuf_)
++                {
++                    apply_rcvbuf(req.rcvbuf);
++                }
+             }
+             std::this_thread::sleep_for(std::chrono::milliseconds(2));
+         }
+@@ -117,6 +137,10 @@ private:
+             {
+                 req.nrd_us = value;
+             }
++            else if (key == "rcvbuf")
++            {
++                req.rcvbuf = value;
++            }
+         }
+         return req;
+     }
+@@ -154,6 +178,83 @@ private:
+                   << " readback_us=" << readback << std::endl;
+     }
+ 
++    //! Sets SO_RCVBUF on every IPv4/IPv6 datagram socket found in /proc/self/fd. Fast DDS keeps its
++    //! sockets inside the transport, so they are found by type instead of by handle.
++    void apply_rcvbuf(
++            long bytes)
++    {
++        int sockets = 0;
++        int failed = 0;
++        std::string ports;
++        int min_rb = 0;
++        int max_rb = 0;
++        if (DIR* dir = opendir("/proc/self/fd"))
++        {
++            while (struct dirent* entry = readdir(dir))
++            {
++                int fd = std::atoi(entry->d_name);
++                if (entry->d_name[0] == '.' || fd == dirfd(dir) || !is_inet_dgram(fd))
++                {
++                    continue;
++                }
++                int port = local_port(fd);
++                int value = static_cast<int>(bytes);
++                int readback = 0;
++                socklen_t len = sizeof(readback);
++                if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &value, sizeof(value)) != 0 ||
++                        getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &readback, &len) != 0)
++                {
++                    ++failed;
++                    continue;
++                }
++                min_rb = sockets == 0 ? readback : std::min(min_rb, readback);
++                max_rb = std::max(max_rb, readback);
++                ports += (sockets == 0 ? "" : ",") + std::to_string(port);
++                ++sockets;
++            }
++            closedir(dir);
++        }
++        applied_rcvbuf_ = bytes;
++        std::cout << "HBCTL " << now_ns() << " " << role_ << " rcvbuf=" << bytes << " sockets=" << sockets
++                  << " failed=" << failed << " readback=" << min_rb << "-" << max_rb << " ports=" << ports
++                  << std::endl;
++    }
++
++    static int local_port(
++            int fd)
++    {
++        sockaddr_storage addr{};
++        socklen_t len = sizeof(addr);
++        if (getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len) != 0)
++        {
++            return -1;
++        }
++        if (addr.ss_family == AF_INET)
++        {
++            return ntohs(reinterpret_cast<sockaddr_in*>(&addr)->sin_port);
++        }
++        if (addr.ss_family == AF_INET6)
++        {
++            return ntohs(reinterpret_cast<sockaddr_in6*>(&addr)->sin6_port);
++        }
++        return -1;
++    }
++
++    static bool is_inet_dgram(
++            int fd)
++    {
++        int type = 0;
++        int domain = 0;
++        socklen_t len = sizeof(type);
++        if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) != 0 || type != SOCK_DGRAM)
++        {
++            return false;
++        }
++        len = sizeof(domain);
++        return getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &len) == 0 &&
++               (domain == AF_INET || domain == AF_INET6);
++    }
++
+     static long long now_ns()
+     {
+         return std::chrono::duration_cast<std::chrono::nanoseconds>(
+@@ -168,6 +269,7 @@ private:
+     eprosima::fastdds::dds::DataWriter* writer_ = nullptr;
+     long applied_ms_ = -1;
+     long applied_nrd_us_ = -1;
++    long applied_rcvbuf_ = -1;
+ };
+ 
+ #endif // LATENCYTEST_HEARTBEATCONTROL_HPP_
