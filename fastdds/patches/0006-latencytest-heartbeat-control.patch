@@ -1,0 +1,132 @@
+LatencyTest: HeartbeatControl.hpp, a runtime control hook. With LT_HB_CTL=<file> a thread polls the file
+every 2 ms and applies the heartbeat period (ms) it holds to the registered DataWriter.
+
+diff --git a/test/performance/latency/HeartbeatControl.hpp b/test/performance/latency/HeartbeatControl.hpp
+new file mode 100644
+index 0000000..142986e
+--- /dev/null
++++ b/test/performance/latency/HeartbeatControl.hpp
+@@ -0,0 +1,123 @@
++/**
++ * @file HeartbeatControl.hpp
++ *
++ * Experiment hook: changes the heartbeat period of a running DataWriter.
++ * If the environment variable LT_HB_CTL names a file, a thread polls it every 2 ms. When the file
++ * holds a period in milliseconds that differs from the one last applied, the registered writer gets
++ * it through DataWriter::set_qos(). Each attempt prints one line to stdout:
++ *   HBCTL <steady_ns> <role> period_ms=<requested> ret=<ReturnCode_t> readback_ms=<get_qos value>
++ * steady_ns is std::chrono::steady_clock (CLOCK_MONOTONIC), comparable with bpftrace's nsecs on the
++ * same host. Without LT_HB_CTL nothing is started.
++ */
++
++#ifndef LATENCYTEST_HEARTBEATCONTROL_HPP_
++#define LATENCYTEST_HEARTBEATCONTROL_HPP_
++
++#include <atomic>
++#include <chrono>
++#include <cstdlib>
++#include <fstream>
++#include <iostream>
++#include <mutex>
++#include <string>
++#include <thread>
++
++#include <fastdds/dds/publisher/DataWriter.hpp>
++#include <fastdds/dds/publisher/qos/DataWriterQos.hpp>
++
++class HeartbeatControl
++{
++public:
++
++    explicit HeartbeatControl(
++            const char* role)
++        : role_(role)
++    {
++        const char* path = std::getenv("LT_HB_CTL");
++        if (path != nullptr && *path != '\0')
++        {
++            path_ = path;
++            thread_ = std::thread([this]()
++                            {
++                                loop();
++                            });
++        }
++    }
++
++    ~HeartbeatControl()
++    {
++        stop_ = true;
++        if (thread_.joinable())
++        {
++            thread_.join();
++        }
++    }
++
++    //! Register the writer to control, or nullptr before deleting it. A new writer gets the
++    //! current file value on the next poll.
++    void set_writer(
++            eprosima::fastdds::dds::DataWriter* writer)
++    {
++        std::lock_guard<std::mutex> guard(mutex_);
++        writer_ = writer;
++        applied_ms_ = -1;
++    }
++
++private:
++
++    void loop()
++    {
++        while (!stop_)
++        {
++            long ms = read_period();
++            if (ms > 0)
++            {
++                std::lock_guard<std::mutex> guard(mutex_);
++                if (writer_ != nullptr && ms != applied_ms_)
++                {
++                    apply(ms);
++                }
++            }
++            std::this_thread::sleep_for(std::chrono::milliseconds(2));
++        }
++    }
++
++    long read_period() const
++    {
++        std::ifstream file(path_);
++        long ms = -1;
++        if (!(file >> ms))
++        {
++            return -1;
++        }
++        return ms;
++    }
++
++    void apply(
++            long ms)
++    {
++        eprosima::fastdds::dds::DataWriterQos qos = writer_->get_qos();
++        qos.reliable_writer_qos().times.heartbeatPeriod =
++                eprosima::fastrtps::Duration_t(static_cast<int32_t>(ms / 1000),
++                        static_cast<uint32_t>((ms % 1000) * 1000000));
++        uint32_t ret = writer_->set_qos(qos)();
++        const auto& now = writer_->get_qos().reliable_writer_qos().times.heartbeatPeriod;
++        long readback = static_cast<long>(now.seconds) * 1000 + now.nanosec / 1000000;
++        // Recorded even on failure, so a rejected value is not retried every poll.
++        applied_ms_ = ms;
++        auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
++            std::chrono::steady_clock::now().time_since_epoch()).count();
++        std::cout << "HBCTL " << ns << " " << role_ << " period_ms=" << ms << " ret=" << ret
++                  << " readback_ms=" << readback << std::endl;
++    }
++
++    std::string role_;
++    std::string path_;
++    std::thread thread_;
++    std::atomic<bool> stop_{false};
++    std::mutex mutex_;
++    eprosima::fastdds::dds::DataWriter* writer_ = nullptr;
++    long applied_ms_ = -1;
++};
++
++#endif // LATENCYTEST_HEARTBEATCONTROL_HPP_
