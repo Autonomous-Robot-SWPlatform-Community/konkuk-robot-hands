@@ -1,0 +1,194 @@
+LatencyTest: --last_of_n records the round trip of the last echo of a round (all subscribers answered)
+instead of the first one.
+
+diff --git a/test/performance/latency/LatencyTestPublisher.cpp b/test/performance/latency/LatencyTestPublisher.cpp
+index ca65ec0..9697da4 100644
+--- a/test/performance/latency/LatencyTestPublisher.cpp
++++ b/test/performance/latency/LatencyTestPublisher.cpp
+@@ -82,13 +82,15 @@ bool LatencyTestPublisher::init(
+         Arg::EnablerValue shared_memory,
+         int forced_domain,
+         LatencyDataSizes& latency_data_sizes,
+-        std::chrono::milliseconds round_timeout)
++        std::chrono::milliseconds round_timeout,
++        bool last_of_n)
+ {
+     // Initialize state
+     xml_config_file_ = xml_config_file;
+     samples_ = samples;
+     subscribers_ = subscribers;
+     round_timeout_ = round_timeout;
++    last_of_n_ = last_of_n;
+     export_csv_ = export_csv;
+     export_prefix_ = export_prefix;
+     reliable_ = reliable;
+@@ -577,21 +579,40 @@ void LatencyTestPublisher::LatencyDataReaderListener::on_data_available(
+ 
+             // Discard samples were loan failed due to payload outages
+             // in that case the roundtrip will match the os scheduler quantum slice
+-            if (roundtrip.count() > 0
+-                    && !(pub->data_loans_ && roundtrip.count() > 10000))
+-            {
+-                pub->times_.push_back(roundtrip);
+-                ++pub->received_count_;
+-            }
++            bool roundtrip_valid = roundtrip.count() > 0
++                    && !(pub->data_loans_ && roundtrip.count() > 10000);
+ 
+-            // Reset seqnum from out data
+-            if (pub->dynamic_types_)
++            if (pub->last_of_n_)
+             {
+-                pub->dynamic_data_out_->set_uint32_value(0, 0);
++                // last-of-N mode: every one of the subscribers_ echoes for this round
++                // carries the same seqnum, so keep matching (do NOT reset seqnum here)
++                // and remember the most recent valid roundtrip; only the one belonging
++                // to the LAST echo actually gets pushed to times_, once the round is
++                // known to be complete (see the notify block below).
++                if (roundtrip_valid)
++                {
++                    pub->round_last_roundtrip_ = roundtrip;
++                    pub->round_has_value_ = true;
++                }
+             }
+             else
+             {
+-                pub->latency_data_out_->seqnum = 0;
++                // historical fastest-of-N behavior, unchanged
++                if (roundtrip_valid)
++                {
++                    pub->times_.push_back(roundtrip);
++                    ++pub->received_count_;
++                }
++
++                // Reset seqnum from out data
++                if (pub->dynamic_types_)
++                {
++                    pub->dynamic_data_out_->set_uint32_value(0, 0);
++                }
++                else
++                {
++                    pub->latency_data_out_->seqnum = 0;
++                }
+             }
+         }
+ 
+@@ -602,6 +623,27 @@ void LatencyTestPublisher::LatencyDataReaderListener::on_data_available(
+ 
+         ++pub->data_msg_count_;
+         notify = pub->data_msg_count_ >= pub->subscribers_;
++
++        if (pub->last_of_n_ && notify)
++        {
++            // round complete: record the slowest-of-N echo now, then reset for next round
++            if (pub->round_has_value_)
++            {
++                pub->times_.push_back(pub->round_last_roundtrip_);
++                ++pub->received_count_;
++
++            }
++            pub->round_has_value_ = false;
++
++            if (pub->dynamic_types_)
++            {
++                pub->dynamic_data_out_->set_uint32_value(0, 0);
++            }
++            else
++            {
++                pub->latency_data_out_->seqnum = 0;
++            }
++        }
+     }
+ 
+     if (notify)
+diff --git a/test/performance/latency/LatencyTestPublisher.hpp b/test/performance/latency/LatencyTestPublisher.hpp
+index e96b491..5132266 100644
+--- a/test/performance/latency/LatencyTestPublisher.hpp
++++ b/test/performance/latency/LatencyTestPublisher.hpp
+@@ -104,7 +104,8 @@ public:
+             Arg::EnablerValue shared_memory,
+             int forced_domain,
+             LatencyDataSizes& latency_data_sizes,
+-            std::chrono::milliseconds round_timeout = std::chrono::milliseconds(100));
++            std::chrono::milliseconds round_timeout = std::chrono::milliseconds(100),
++            bool last_of_n = false);
+ 
+     void run();
+ 
+@@ -219,6 +220,15 @@ private:
+     //! want to capture rounds recovered by RTPS-level retransmission instead of discarding
+     //! them (RELIABLE's default heartbeat_period is 3000ms, well above the old default).
+     std::chrono::milliseconds round_timeout_{100};
++    //! When true, record the roundtrip of the LAST (slowest) of the `subscribers_` echoes
++    //! to arrive each round instead of the first (default: false, matching the historical
++    //! fastest-of-N behavior). Overridable via --last_of_n. See the echo listener in
++    //! LatencyTestPublisher.cpp for how this changes the seqnum-reset / times_ push timing.
++    bool last_of_n_ = false;
++    //! Per-round scratch state used only when last_of_n_ is true: the most recent valid
++    //! roundtrip seen so far this round, and whether any valid one has been seen yet.
++    std::chrono::duration<double, std::micro> round_last_roundtrip_{0};
++    bool round_has_value_ = false;
+ 
+     /* Topics */
+     eprosima::fastdds::dds::Topic* latency_data_sub_topic_ = nullptr;
+diff --git a/test/performance/latency/main_LatencyTest.cpp b/test/performance/latency/main_LatencyTest.cpp
+index b8c9ecc..ed0cc77 100644
+--- a/test/performance/latency/main_LatencyTest.cpp
++++ b/test/performance/latency/main_LatencyTest.cpp
+@@ -67,7 +67,8 @@ enum  optionIndex
+     DATA_SHARING,
+     DATA_LOAN,
+     SHARED_MEMORY,
+-    ROUND_TIMEOUT
++    ROUND_TIMEOUT,
++    LAST_OF_N
+ };
+ 
+ enum TestAgent
+@@ -119,6 +120,10 @@ const option::Descriptor usage[] = {
+     { ROUND_TIMEOUT,   0, "",  "round_timeout",   Arg::Numeric,
+       "               --round_timeout=<ms>  Per-round deadline (ms) to wait for all subscribers'\n"
+       "                                     echoes before abandoning the round. Default: 100." },
++    { LAST_OF_N,       0, "",  "last_of_n",       Arg::None,
++      "               --last_of_n           Record the LAST (slowest) of the subscribers'\n"
++      "                                     echoes each round instead of the first. Default: off\n"
++      "                                     (fastest-of-N, matching historical behavior)." },
+     { EXPORT_CSV,      0, "",  "export_csv",      Arg::None,
+       "               --export_csv          Flag to export a CSV file." },
+     { EXPORT_RAW_DATA, 0, "",  "export_raw_data", Arg::String,
+@@ -231,6 +236,7 @@ int main(
+     bool data_loans = false;
+     Arg::EnablerValue shared_memory = Arg::EnablerValue::NO_SET;
+     int round_timeout_ms = 100;
++    bool last_of_n = false;
+ 
+     argc -= (argc > 0);
+     argv += (argc > 0); // skip program name argv[0] if present
+@@ -312,6 +318,9 @@ int main(
+             case ROUND_TIMEOUT:
+                 round_timeout_ms = strtol(opt.arg, nullptr, 10);
+                 break;
++            case LAST_OF_N:
++                last_of_n = true;
++                break;
+             case ECHO_OPT:
+                 if (strcmp(opt.arg, "true") == 0)
+                 {
+@@ -506,7 +515,7 @@ int main(
+         if (latency_publisher.init(subscribers, samples, reliable, seed, hostname, export_csv, export_prefix,
+                 raw_data_file, pub_part_property_policy, pub_property_policy, xml_config_file,
+                 dynamic_types, data_sharing, data_loans, shared_memory, forced_domain, data_sizes,
+-                std::chrono::milliseconds(round_timeout_ms)))
++                std::chrono::milliseconds(round_timeout_ms), last_of_n))
+         {
+             latency_publisher.run();
+             latency_publisher.destroy_user_entities();
+@@ -543,7 +552,7 @@ int main(
+         bool pub_init = latency_publisher.init(subscribers, samples, reliable, seed, hostname, export_csv,
+                         export_prefix, raw_data_file, pub_part_property_policy, pub_property_policy,
+                         xml_config_file, dynamic_types, data_sharing, data_loans, shared_memory, forced_domain,
+-                        data_sizes, std::chrono::milliseconds(round_timeout_ms));
++                        data_sizes, std::chrono::milliseconds(round_timeout_ms), last_of_n);
+ 
+         // Initialize subscribers
+         std::vector<std::shared_ptr<LatencyTestSubscriber>> latency_subscribers;
