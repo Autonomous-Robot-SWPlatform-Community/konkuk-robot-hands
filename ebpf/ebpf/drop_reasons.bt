@@ -1,0 +1,28 @@
+// Read-only loss monitor: packets freed as dropped (kfree_skb), by drop reason, once per second. Shows which loss
+// occurs (6 SOCKET_RCVBUFF = UDP loss, 96 FRAG_TOO_FAR = IP loss on Linux 6.x) before running hb_agent.py.
+//   T <mono_ns>              start of a one-second block, printed only when something was dropped
+//   @drops[<reason>]: <n>    drops in that second; reasons 0-2 (not dropped, consumed, NOT_SPECIFIED) are left out
+//   @total[<reason>]: <n>    all drops, printed on exit
+// Recent bpftrace prints the reason names (SKB_DROP_REASON_*); with numbers, see the print fmt of
+// /sys/kernel/tracing/events/skb/kfree_skb/format, since they differ between kernel versions.
+// Needs the reason field of the tracepoint (Linux 5.17 or later; not the 5.15 Orin kernel).
+// usage: sudo bpftrace drop_reasons.bt [seconds]    (Ctrl-C to stop earlier)
+BEGIN { printf("READY %llu\n", nsecs); }
+tracepoint:skb:kfree_skb /args.reason > 2/
+{
+  @drops[args.reason] = count();
+  @total[args.reason] = count();
+  @any = 1;
+}
+interval:s:1
+{
+  if (@any) {
+    printf("T %llu\n", nsecs);
+    print(@drops);
+    clear(@drops);
+    @any = 0;
+  }
+  @sec = @sec + 1;
+  if ($1 > 0 && @sec >= $1) { exit(); }
+}
+END { clear(@drops); clear(@any); clear(@sec); }
