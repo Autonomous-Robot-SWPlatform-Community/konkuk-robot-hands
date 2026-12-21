@@ -96,3 +96,9 @@ fastdds/get_source.sh ~/fastdds-2.14.6
 docker/build_ws.sh ~/fastdds-2.14.6 [workspace dir]     # each host (or once per architecture, then copy)
 ```
 LatencyTest is at `<workspace>/build/fastrtps/test/performance/latency/LatencyTest`.
+
+## License
+
+`xrce-benchmark/` is licensed under the GNU General Public License v3.0 (`xrce-benchmark/LICENSE`).
+Everything else in this repository is licensed under the Apache License 2.0 (`LICENSE`).
+The patches in `fastdds/patches/` modify eProsima Fast DDS, which is licensed under the Apache License 2.0.
