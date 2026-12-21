@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+LatencyTest profile for the runtime tuning hook: reliable, UDPv4 only, no data sharing, KEEP_ALL with 100 samples.
+The writer times are the Fast DDS defaults, written out because the hook and hb_agent.py start from them:
+heartbeat period 3 s (the agent's default start value), nackResponseDelay 5 ms, reader heartbeatResponseDelay 5 ms.
+Pass it to the LatencyTest publisher and subscriber with the xml option.
+To bind one interface, add an interfaceWhiteList with its address to the transport.
+-->
+<dds xmlns="http://www.eprosima.com">
+    <profiles>
+        <transport_descriptors>
+            <transport_descriptor>
+                <transport_id>udp_transport</transport_id>
+                <type>UDPv4</type>
+            </transport_descriptor>
+        </transport_descriptors>
+        <!-- PUBLISHER -->
+        <participant profile_name="pub_participant_profile">
+            <domainId>231</domainId>
+            <rtps>
+                <name>latency_test_publisher</name>
+                <useBuiltinTransports>false</useBuiltinTransports>
+                <userTransports>
+                    <transport_id>udp_transport</transport_id>
+                </userTransports>
+            </rtps>
+        </participant>
+        <data_writer profile_name="pub_publisher_profile">
+            <topic>
+                <historyQos>
+                    <kind>KEEP_ALL</kind>
+                </historyQos>
+                <resourceLimitsQos>
+                    <max_samples>100</max_samples>
+                    <max_samples_per_instance>100</max_samples_per_instance>
+                    <allocated_samples>100</allocated_samples>
+                </resourceLimitsQos>
+            </topic>
+            <qos>
+                <reliability>
+                    <kind>RELIABLE</kind>
+                </reliability>
+                <durability>
+                    <kind>VOLATILE</kind>
+                </durability>
+                <data_sharing>
+                    <kind>OFF</kind>
+                </data_sharing>
+            </qos>
+            <times>
+                <heartbeatPeriod>
+                    <sec>3</sec>
+                    <nanosec>0</nanosec>
+                </heartbeatPeriod>
+                <nackResponseDelay>
+                    <sec>0</sec>
+                    <nanosec>5000000</nanosec>
+                </nackResponseDelay>
+            </times>
+        </data_writer>
+        <data_reader profile_name="pub_subscriber_profile">
+            <topic>
+                <historyQos>
+                    <kind>KEEP_ALL</kind>
+                </historyQos>
+                <resourceLimitsQos>
+                    <max_samples>100</max_samples>
+                    <max_samples_per_instance>100</max_samples_per_instance>
+                    <allocated_samples>100</allocated_samples>
+                </resourceLimitsQos>
+            </topic>
+            <qos>
+                <reliability>
+                    <kind>RELIABLE</kind>
+                </reliability>
+                <durability>
+                    <kind>VOLATILE</kind>
+                </durability>
+                <data_sharing>
+                    <kind>OFF</kind>
+                </data_sharing>
+            </qos>
+            <times>
+                <heartbeatResponseDelay>
+                    <sec>0</sec>
+                    <nanosec>5000000</nanosec>
+                </heartbeatResponseDelay>
+            </times>
+        </data_reader>
+
+        <!-- SUBSCRIBER -->
+        <participant profile_name="sub_participant_profile">
+            <domainId>231</domainId>
+            <rtps>
+                <name>latency_test_subscriber</name>
+                <useBuiltinTransports>false</useBuiltinTransports>
+                <userTransports>
+                    <transport_id>udp_transport</transport_id>
+                </userTransports>
+            </rtps>
+        </participant>
+        <data_writer profile_name="sub_publisher_profile">
+            <topic>
+                <historyQos>
+                    <kind>KEEP_ALL</kind>
+                </historyQos>
+                <resourceLimitsQos>
+                    <max_samples>100</max_samples>
+                    <max_samples_per_instance>100</max_samples_per_instance>
+                    <allocated_samples>100</allocated_samples>
+                </resourceLimitsQos>
+            </topic>
+            <qos>
+                <reliability>
+                    <kind>RELIABLE</kind>
+                </reliability>
+                <durability>
+                    <kind>VOLATILE</kind>
+                </durability>
+                <data_sharing>
+                    <kind>OFF</kind>
+                </data_sharing>
+            </qos>
+            <times>
+                <heartbeatPeriod>
+                    <sec>3</sec>
+                    <nanosec>0</nanosec>
+                </heartbeatPeriod>
+                <nackResponseDelay>
+                    <sec>0</sec>
+                    <nanosec>5000000</nanosec>
+                </nackResponseDelay>
+            </times>
+        </data_writer>
+        <data_reader profile_name="sub_subscriber_profile">
+            <topic>
+                <historyQos>
+                    <kind>KEEP_ALL</kind>
+                </historyQos>
+                <resourceLimitsQos>
+                    <max_samples>100</max_samples>
+                    <max_samples_per_instance>100</max_samples_per_instance>
+                    <allocated_samples>100</allocated_samples>
+                </resourceLimitsQos>
+            </topic>
+            <qos>
+                <reliability>
+                    <kind>RELIABLE</kind>
+                </reliability>
+                <durability>
+                    <kind>VOLATILE</kind>
+                </durability>
+                <data_sharing>
+                    <kind>OFF</kind>
+                </data_sharing>
+            </qos>
+            <times>
+                <heartbeatResponseDelay>
+                    <sec>0</sec>
+                    <nanosec>5000000</nanosec>
+                </heartbeatResponseDelay>
+            </times>
+        </data_reader>
+    </profiles>
+</dds>
